@@ -407,13 +407,381 @@ tp_conn *tp_connect(const char *host, uint16_t port)
     }
 }
 
+//receiver helper function for section 6.2 specifications
+static int handle_received_segment(tp_conn *c, const etpt_seg *segment)
+{
+    //pure ACKs do not consume sequence numbers
+    if (!(segment->flags & (ETPT_SYN | ETPT_FIN)) &&
+        segment->length == 0)
+    {
+        return 0;
+    }
+
+    c->st.segments_received++;
+
+    //segment arrived in order
+    if (segment->seq == c->receive_next)
+    {
+        //preserve incoming data for tp_recv_exact
+        if (segment->length > 0)
+        {
+            if (segment->length > SIZE_MAX - c->receive_length)
+            {
+                c->failed = 1;
+                return -1;
+            }
+
+            size_t new_length = c->receive_length + segment->length;
+
+            uint8_t *new_buffer = realloc(c->receive_buffer, new_length);
+
+            if (new_buffer == NULL)
+            {
+                c->failed = 1;
+                return -1;
+            }
+
+            c->receive_buffer = new_buffer;
+
+            memcpy(c->receive_buffer + c->receive_length, segment->payload, segment->length);
+
+            c->receive_length = new_length;
+        }
+
+        //record the peer's FIN
+        if (segment->flags & ETPT_FIN)
+        {
+            c->peer_fin_received = 1;
+        }
+
+        c->receive_next++;
+    }
+
+    //segment was already received
+    else if (segment->seq < c->receive_next)
+    {
+        c->st.duplicates++;
+    }
+
+    //segment arrived ahead of the expected sequence
+    else
+    {
+        c->st.out_of_order++;
+    }
+
+    //ACK every valid SYN, data, or FIN segment
+    uint8_t packet[ETPT_HEADER_SIZE];
+
+    size_t packet_len = etpt_encode(
+        packet,
+        ETPT_ACK,
+        c->send_next,
+        c->receive_next,
+        NULL,
+        0
+    );
+
+    if (packet_len == 0)
+    {
+        c->failed = 1;
+        return -1;
+    }
+
+    udp_send(c->fd, &c->peer, packet, packet_len);
+    c->st.acks_sent++;
+
+    return 0;
+}
+
 int tp_send_all(tp_conn *c, const void *buf, size_t n)
 {
-    (void)c;
-    (void)buf;
-    (void)n;
-    /* TODO */
-    return -1;
+    //Reject invalid or failed connections
+    if (c == NULL || c->failed || (buf == NULL && n != 0)){
+        return -1;
+    }
+
+    //If nothing needs to be sent
+    if (n == 0){
+        return 0;
+    }
+
+    const uint8_t *data = buf;
+
+    //Calculate how many segments are needed
+    size_t segment_count = (n / ETPT_MAX_PAYLOAD) + (n % ETPT_MAX_PAYLOAD != 0);
+
+    //Prevent sequence number overflow
+    if (segment_count > UINT32_MAX - c->send_next){
+        c->failed = 1;
+        return -1;
+    }
+
+    // Information needed to retransmit segments and calculate RTT sample
+    struct sent_segment
+    {
+        uint32_t seq;
+        uint16_t length;
+        double sent_at;
+        int retransmitted;
+    };
+
+    struct sent_segment *segments = calloc(segment_count, sizeof *segments);
+
+    if (segments == NULL){
+        c->failed = 1;
+        return -1;
+    }
+
+    size_t next_segment = 0;
+    uint32_t first_seq = c->send_next;
+    unsigned int retries = 0;
+    double deadline = 0.0;
+    int timer_running = 0;
+    uint8_t packet[ETPT_HEADER_SIZE + ETPT_MAX_PAYLOAD];
+    uint8_t receive_packet[65536];
+
+    //Continue until every segment has been sent and outstatnding segment is acknowledged
+    while(next_segment < segment_count || c->send_base < c->send_next)
+    {
+        //Fill sending window
+        while(next_segment < segment_count && c->send_next - c->send_base < (uint32_t)c->window)
+        {
+            struct sent_segment *s = &segments[next_segment];
+            size_t offset = next_segment * ETPT_MAX_PAYLOAD;
+            size_t remaining = n - offset;
+            size_t length = remaining > ? ETPT_MAX_PAYLOAD : remaining;
+            
+            s->seq = c->send_next;
+            s->length = (uint16_t)length;
+            s->retransmitted = 0;
+
+            //data segments must have ack set
+            size_t packet_len = etpt_encode(
+                packet,
+                ETPT_ACK,
+                s->seq,
+                c->receive_next,
+                data + offset,
+                s->length
+            );
+
+            if (packet_len == 0){
+                goto failure;
+            }
+
+            s->sent_at = now_s();
+
+            udp_send(c->fd, &c->peer, packet, packet_len);
+
+            c->st.segments_sent++;
+            c->send_next++;
+            next_segment++;
+
+            //start the timer if not running
+            if (!timer_running){
+                deadline = s->sent_at + c->retransmission_timeout;
+                timer_running = 1;
+            }
+        }
+
+        //check whether the timer has expired
+        double now = now_s();
+
+        if (timer_running && now >= deadline){
+            c->st.timeouts++;
+
+            //final timeout counts but doesn't cause another retransmission or backoff
+            if (retries >= ETPT_MAX_RETRIES){
+                goto failure;
+            }
+            //retransmit all outstanding segments
+            for(uint32_t seq = c->send_base;
+                seq < c->send_next;
+                seq++)
+                {
+                    size_t i = (size_t)(seq - first_seq);
+
+                    struct sent_segment *s = &segments[i];
+
+                    size_t offset = i * ETP_MAX_PAYLOAD;
+
+                    //encode again so ACK field is current
+                    size_t packet_len = etpt_encode(
+                        packet,
+                        ETPT_ACK,
+                        s->seq,
+                        c->receive_next,
+                        data + offset,
+                        s-> length
+                    );
+
+                    if (packet_len == 0){
+                        goto failure;
+                    }
+                    udp_send(c->fd, &c->peer, packet, packet_len);
+                    //segment can't provide unambiguous RTT sample
+                    s->retransmitted = 1;
+                    c->st.segments_sent++;
+                    c->st.retransmissions++;
+                }
+                retries++;
+
+                //exponential RTO backoff
+                c->retransmission_timeout *= 2.0;
+                
+                if(c->retransmission_timeout > ETPT_MAX_RTO){
+                    c->retransmission_timeout = ETPT_MAX_RTO;
+                }
+
+                c->st.rto_ms = c->retransmission_timeout * 1000.0;
+
+                //restart timer with backed off RTO
+                deadline = now_s() + c-retransmission_timeout;
+
+                continue;
+        }
+
+        //wait for incoming datagram/timer expiry
+        double wait = deadline - now;
+
+        //negative timeout would make udp_recv wait indefinitely
+        if (wait < 0.0){
+            wait = 0.0;
+        }
+
+        struct sockaddr_in from;
+        ssize_t received = udp_recv(
+            c-> fd,
+            receive_packet,
+            sizeof receive_packet,
+            wait,
+            &from
+        );
+
+        //empty datagram uses modified udp_recv
+        if (received == -2){
+            c->st.invalid++;
+            continue;
+        }
+
+        //fata socket error
+        if (received < 0){
+            goto failure;
+        }
+
+        //timeout/interrupted receive
+        if (received == 0){
+            continue;
+        }
+        
+        double ack_arrival = now_s();
+
+        //validate the received datagrma
+        etpt_seg segment;
+
+        int result = etpt_decode(receive_packet, (size_t)received, &segment);
+
+        if (result == ETPT_BADSUM){
+            c->st.checksum_failures++;
+            continue;
+        }
+
+        if (result != ETPT_OK){
+            c->st.invalid++;
+            continue;
+        }
+
+        //ignore other endpoint datagrams
+        if (!same_peer(&from, &c->peer)){
+            continue;
+        }
+
+        //process the cumulative ACK if present
+        if (segment.flags & ETPT_ACK){
+            uint32_t ack = segment.ack;
+            
+            //ignore old, duplicate, or impossibel ACKs
+            if (ack > c->send_base && ack <= c->send_next){
+                //ack a acknowledges segment a - 1
+                size_t i = (size_t)((ack - 1) - first_seq);
+                struct sent_segment *s = &segments[i];
+
+                //calculate rtt (karn's rule)
+                if (!s->retransmitted){
+                    double sample = ack_arrival - s->sent_at;
+
+                    //first RTT sample
+                    if (!c->has_rtt_sample){
+                        c->smoothed_rtt = sample;
+                        c->rtt_variation = sample / 2.0;
+                        c->has_rtt_sample = 1;
+                    }
+
+                    //update existing estimate
+                    else {
+                        double difference = c->smoothed_rtt - sample;
+
+                        if (difference < 0.0){
+                            difference = -difference;
+                        }
+
+                        //RTTVAR must use the old SRTT
+                        c->rtt_variation = (1.0 - ETPT_BETA) * c->rtt_variation + ETPT_BETA * difference;
+                        c->smoothed_rtt = (1.0 - ETPT_ALPHA) * c->smoothed_rtt + ETPT_ALPHA * sample;
+                    }
+
+                    //calculate new RTO
+                    c->retransmission_timeout = c->smoothed_rtt+ ETPT_K * c->rtt_variation;
+
+                    //clamp RTO to specified bounds
+                    if (c->retransmission_timeout < ETPT_MIN_RTO){
+                        c->retransmission_timeout = ETPT_MIN_RTO;
+                    }
+                    
+                    if (c->retransmission_timeout > ETPT_MIN_RTO){
+                        c->retransmission_timeout = ETPT_MIN_RTO;
+                    }
+
+                    c->st.rtt_samples++;
+                    c->st.srtt_ms = c->smoothed_rtt * 1000.0;
+                    c->st.rto_ms = c->retranmission_timeout * 1000.0;
+                }
+
+                //advance sending window
+                c->send_base = ack;
+
+                //ACK progress resets consecutive timeouts
+                retries = 0;
+
+                //stop time if nothing is outstanding
+                if (c->send_base == c->send_next){
+                    timer_running = 0;
+                }
+
+                //else restart using current RTO
+                else{
+                    deadline = now_s() + c->retransmission_timeout;
+                    timer_running = 1;
+                }
+            }
+        }
+
+        //independently process incoming SYN, data, or FIN
+        if (handle_received_segment(c, &segment) < 0){
+            goto failure;
+        }
+    }
+
+    //every byte acknowledged
+    free(segments);
+    return 0;
+
+    failure:
+        //preserve failed state for subsequent calls
+        c->failed = 1;
+
+        free(segments);
+        return -1;
 }
 
 int tp_recv_exact(tp_conn *c, void *buf, size_t n)

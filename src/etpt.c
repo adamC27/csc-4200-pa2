@@ -10,10 +10,6 @@
 #include "etpt.h"
 #include <string.h>
 
-//NOTE TO SELF- STILL NEEDS TO BE TESTED!!!!!!!!!!
-//!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-//!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-//!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 uint16_t etpt_checksum(const void *data, size_t n)
 {
     const uint8_t *d = data;
