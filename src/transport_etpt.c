@@ -142,6 +142,10 @@ struct tp_conn
     double smoothed_rtt;
     double rtt_variation;
     int has_rtt_sample;
+    int failed;
+    int peer_fin_received;
+    uint8_t *receive_buffer;
+    size_t receive_length;
 };
 
 void tp_set_window(int w)
@@ -786,11 +790,156 @@ int tp_send_all(tp_conn *c, const void *buf, size_t n)
 
 int tp_recv_exact(tp_conn *c, void *buf, size_t n)
 {
-    (void)c;
-    (void)buf;
-    (void)n;
-    /* TODO */
-    return -1;
+    if (c == NULL || c->failed || (buf == NULL && n != 0)){
+        return -1;
+    }
+
+    if (n == 0){
+        return 1;
+    }
+
+    uint8_t *data = buf;
+    size_t total_received = 0;
+
+    uint8_t packet[65536];
+
+    double deadline = now_s() + ETPT_IDLE_TIMEOUT;
+
+    while (total_received < n)
+    {
+        //consume any previously buffered data
+        if (c->receive_length > 0)
+        {
+            size_t remaining = n - total_received;
+
+            size_t amount =
+                c->receive_length < remaining
+                ? c->receive_length
+                : remaining;
+
+            memcpy(data + total_received, c->receive_buffer, amount);
+
+            total_received += amount;
+            c->receive_length -= amount;
+
+            //preserve unread bytes for the next call
+            if (c->receive_length > 0)
+            {
+                memmove(c->receive_buffer,
+                        c->receive_buffer + amount,
+                        c->receive_length);
+            }
+            else
+            {
+                free(c->receive_buffer);
+                c->receive_buffer = NULL;
+            }
+
+            if (total_received == n){
+                return 1;
+            }
+        }
+
+        //check whether the peer has ended its stream
+        if (c->peer_fin_received)
+        {
+            //lean close before reading any bytes
+            if (total_received == 0){
+                return 0;
+            }
+            //peer closed partway through the read
+            c->failed = 1;
+            return -1;
+        }
+
+        //check the idle timeout
+        double now = now_s();
+
+        if (now >= deadline)
+        {
+            c->failed = 1;
+            return -1;
+        }
+
+        double wait = deadline - now;
+
+        if (wait < 0.0){
+            wait = 0.0;
+        }
+
+        struct sockaddr_in from;
+
+        ssize_t received = udp_recv(
+            c->fd,
+            packet,
+            sizeof packet,
+            wait,
+            &from
+        );
+
+        //empty UDP datagram
+        if (received == -2)
+        {
+            c->st.invalid++;
+            continue;
+        }
+
+        //fatal socket error
+        if (received < 0)
+        {
+            c->failed = 1;
+            return -1;
+        }
+
+        //timeout or interrupted receive
+        if (received == 0){
+            continue;
+        }
+
+        //decode and validate the segment
+        etpt_seg segment;
+
+        int result = etpt_decode(
+            packet,
+            (size_t)received,
+            &segment
+        );
+
+        if (result == ETPT_BADSUM){
+            c->st.checksum_failures++;
+            continue;
+        }
+
+        if (result != ETPT_OK){
+            c->st.invalid++;
+            continue;
+        }
+
+        //ignore datagrams from other endpoints
+        if (!same_peer(&from, &c->peer)){
+            continue;
+        }
+        //valid datagram from the peer resets idle timeout
+        deadline = now_s() + ETPT_IDLE_TIMEOUT;
+
+        //process any valid cumulative ACK
+        if (segment.flags & ETPT_ACK)
+        {
+            if (segment.ack > c->send_base &&
+                segment.ack <= c->send_next)
+            {
+                c->send_base = segment.ack;
+            }
+        }
+
+        //process incoming SYN, data, or FIN
+        if (handle_received_segment(c, &segment) < 0){
+            c->failed = 1;
+            return -1;
+        }
+    }
+
+    return 1;
 }
 
 void tp_close(tp_conn *c)
