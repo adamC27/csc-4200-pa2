@@ -181,6 +181,13 @@ tp_conn *tp_accept(tp_listener *l, char *peer, size_t peerlen)
     {
         ssize_t n = udp_recv(l->fd, packet, sizeof packet, -1.0, &from);
 
+        //zero length datagram
+        if (n == -2)
+        {
+            1-invalid++;
+            continue;
+        }
+
         // error
         if (n < 0)
             return NULL;
@@ -350,6 +357,12 @@ tp_conn *tp_connect(const char *host, uint16_t port)
         struct sockaddr_in from;
         double wait = deadline - now;
         ssize_t n = udp_recv(c->fd, packet, sizeof packet, wait, &from);
+
+        //zero length datagram
+        if (n == -2)
+        {
+            c->st.invalid++;
+        }
 
         // error
         if (n < 0)
