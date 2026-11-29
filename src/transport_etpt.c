@@ -184,7 +184,7 @@ tp_conn *tp_accept(tp_listener *l, char *peer, size_t peerlen)
         //zero length datagram
         if (n == -2)
         {
-            1-invalid++;
+            l->invalid++;
             continue;
         }
 
@@ -300,7 +300,7 @@ tp_conn *tp_connect(const char *host, uint16_t port)
     c->retransmission_timeout = ETPT_INIT_RTO;
     c->st.rto_ms = ETPT_INIT_RTO * 1000.0;
 
-    uint8_t packet[ETPT_HEADER_SIZE + ETPT_MAX_PAYLOAD];
+    uint8_t packet[65536];
     size_t packet_len = etpt_encode(packet, ETPT_SYN, 0, 0, NULL, 0);
     if (packet_len == 0)
     {
@@ -362,6 +362,7 @@ tp_conn *tp_connect(const char *host, uint16_t port)
         if (n == -2)
         {
             c->st.invalid++;
+            continue;
         }
 
         // error
@@ -566,7 +567,7 @@ int tp_send_all(tp_conn *c, const void *buf, size_t n)
             struct sent_segment *s = &segments[next_segment];
             size_t offset = next_segment * ETPT_MAX_PAYLOAD;
             size_t remaining = n - offset;
-            size_t length = remaining > ? ETPT_MAX_PAYLOAD : remaining;
+            size_t length = remaining > ETPT_MAX_PAYLOAD ? ETPT_MAX_PAYLOAD : remaining;
             
             s->seq = c->send_next;
             s->length = (uint16_t)length;
@@ -620,7 +621,7 @@ int tp_send_all(tp_conn *c, const void *buf, size_t n)
 
                     struct sent_segment *s = &segments[i];
 
-                    size_t offset = i * ETP_MAX_PAYLOAD;
+                    size_t offset = i * ETPT_MAX_PAYLOAD;
 
                     //encode again so ACK field is current
                     size_t packet_len = etpt_encode(
@@ -653,7 +654,7 @@ int tp_send_all(tp_conn *c, const void *buf, size_t n)
                 c->st.rto_ms = c->retransmission_timeout * 1000.0;
 
                 //restart timer with backed off RTO
-                deadline = now_s() + c-retransmission_timeout;
+                deadline = now_s() + c->retransmission_timeout;
 
                 continue;
         }
@@ -755,13 +756,13 @@ int tp_send_all(tp_conn *c, const void *buf, size_t n)
                         c->retransmission_timeout = ETPT_MIN_RTO;
                     }
                     
-                    if (c->retransmission_timeout > ETPT_MIN_RTO){
-                        c->retransmission_timeout = ETPT_MIN_RTO;
+                    if (c->retransmission_timeout > ETPT_MAX_RTO){
+                        c->retransmission_timeout = ETPT_MAX_RTO;
                     }
 
                     c->st.rtt_samples++;
                     c->st.srtt_ms = c->smoothed_rtt * 1000.0;
-                    c->st.rto_ms = c->retranmission_timeout * 1000.0;
+                    c->st.rto_ms = c->retransmission_timeout * 1000.0;
                 }
 
                 //advance sending window
@@ -1326,8 +1327,13 @@ void tp_stats(const tp_conn *c, tp_stats_t *out)
 
 void tp_free_conn(tp_conn *c)
 {
-    if (c != NULL && c->owns_fd)
+    if (c == NULL)
+        return;
+
+    if (c->owns_fd)
         close(c->fd);
+
+    free(c->receive_buffer);
     free(c);
 }
 
@@ -1336,17 +1342,4 @@ void tp_close_listener(tp_listener *l)
     if (l != NULL)
         close(l->fd);
     free(l);
-}
-
-/* These keep the compiler quiet until you use the helpers. Delete them then. */
-void etpt_unused_helpers_(void);
-void etpt_unused_helpers_(void)
-{
-    (void)now_s;
-    (void)udp_open;
-    (void)udp_resolve;
-    (void)udp_send;
-    (void)udp_recv;
-    (void)same_peer;
-    (void)g_window;
 }
