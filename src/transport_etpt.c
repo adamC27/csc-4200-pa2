@@ -108,7 +108,7 @@ static ssize_t udp_recv(int fd, void *buf, size_t cap, double timeout_s, struct 
         return errno == EINTR ? 0 : -1;
     socklen_t fl = sizeof *from;
     ssize_t n = recvfrom(fd, buf, cap, 0, (struct sockaddr *)from, &fl);
-    return n < 0 ? (errno == EINTR || errno == ECONNREFUSED ? 0 : -1) : (n == 0 ? 0 : n);
+    return n < 0 ? (errno == EINTR || errno == ECONNREFUSED ? 0 : -1) : (n == 0 ? -2 : n);
 }
 
 /* Same address and port? */
@@ -942,10 +942,368 @@ int tp_recv_exact(tp_conn *c, void *buf, size_t n)
     return 1;
 }
 
+//tp_close helper function
+static void update_rto(tp_conn *c, double sample)
+{
+    if (!c->has_rtt_sample)
+    {
+        c->smoothed_rtt = sample;
+        c->rtt_variation = sample / 2.0;
+        c->has_rtt_sample = 1;
+    }
+    else
+    {
+        double difference = c->smoothed_rtt - sample;
+
+        if (difference < 0.0){
+            difference = -difference;
+        }
+        c->rtt_variation = (1.0 - ETPT_BETA) * c->rtt_variation + ETPT_BETA * difference;
+
+        c->smoothed_rtt = (1.0 - ETPT_ALPHA) * c->smoothed_rtt + ETPT_ALPHA * sample;
+    }
+
+    c->retransmission_timeout = c->smoothed_rtt + ETPT_K * c->rtt_variation;
+
+    if (c->retransmission_timeout < ETPT_MIN_RTO){
+        c->retransmission_timeout = ETPT_MIN_RTO;
+    }
+
+    if (c->retransmission_timeout > ETPT_MAX_RTO){
+        c->retransmission_timeout = ETPT_MAX_RTO;
+    }
+    c->st.rtt_samples++;
+
+    c->st.srtt_ms = c->smoothed_rtt * 1000.0;
+
+    c->st.rto_ms = c->retransmission_timeout * 1000.0;
+}
+
 void tp_close(tp_conn *c)
 {
-    (void)c;
-    /* TODO: FIN until acknowledged; wait for the peer's FIN; linger */
+    if (c == NULL || c->failed){
+        return;
+    }
+
+    uint8_t packet[ETPT_HEADER_SIZE];
+    uint8_t receive_packet[65536];
+
+    struct sockaddr_in from;
+
+    //prevent sequence number overflow
+    if (c->send_next == UINT32_MAX)
+    {
+        c->failed = 1;
+        return;
+    }
+
+    //FIN consumes one sequence number
+    uint32_t fin_seq = c->send_next;
+
+    size_t packet_len = etpt_encode(
+        packet,
+        ETPT_FIN | ETPT_ACK,
+        fin_seq,
+        c->receive_next,
+        NULL,
+        0
+    );
+
+    if (packet_len == 0)
+    {
+        c->failed = 1;
+        return;
+    }
+
+    //send FIN and wait for its ACK
+
+    double first_sent_at = now_s();
+
+    udp_send(c->fd, &c->peer, packet, packet_len);
+
+    c->st.segments_sent++;
+    c->send_next++;
+
+    unsigned int retries = 0;
+    int retransmitted = 0;
+
+    double deadline =
+        first_sent_at + c->retransmission_timeout;
+
+    while (c->send_base < c->send_next)
+    {
+        double now = now_s();
+
+        //check for retransmission timeout
+        if (now >= deadline)
+        {
+            c->st.timeouts++;
+
+            if (retries >= ETPT_MAX_RETRIES)
+            {
+                c->failed = 1;
+                return;
+            }
+
+            //re-encode FIN with the current ACK
+            packet_len = etpt_encode(
+                packet,
+                ETPT_FIN | ETPT_ACK,
+                fin_seq,
+                c->receive_next,
+                NULL,
+                0
+            );
+
+            if (packet_len == 0){
+                c->failed = 1;
+                return;
+            }
+
+            udp_send(
+                c->fd,
+                &c->peer,
+                packet,
+                packet_len
+            );
+
+            c->st.segments_sent++;
+            c->st.retransmissions++;
+
+            retransmitted = 1;
+            retries++;
+
+            //exponential backoff
+            c->retransmission_timeout *= 2.0;
+
+            if (c->retransmission_timeout > ETPT_MAX_RTO){
+                c->retransmission_timeout = ETPT_MAX_RTO;
+            }
+
+            c->st.rto_ms = c->retransmission_timeout * 1000.0;
+
+            deadline = now_s() + c->retransmission_timeout;
+
+            continue;
+        }
+
+        double wait = deadline - now;
+
+        ssize_t received = udp_recv(
+            c->fd,
+            receive_packet,
+            sizeof receive_packet,
+            wait,
+            &from
+        );
+
+        if (received == -2)
+        {
+            c->st.invalid++;
+            continue;
+        }
+
+        if (received < 0)
+        {
+            c->failed = 1;
+            return;
+        }
+
+        if (received == 0){
+            continue;
+        }
+
+        double ack_arrival = now_s();
+
+        etpt_seg segment;
+
+        int result = etpt_decode(
+            receive_packet,
+            (size_t)received,
+            &segment
+        );
+
+        if (result == ETPT_BADSUM)
+        {
+            c->st.checksum_failures++;
+            continue;
+        }
+
+        if (result != ETPT_OK)
+        {
+            c->st.invalid++;
+            continue;
+        }
+
+        if (!same_peer(&from, &c->peer))
+            continue;
+
+        //check whether FIN has been acknowledged
+        if (segment.flags & ETPT_ACK)
+        {
+            if (segment.ack > c->send_base &&
+                segment.ack <= c->send_next)
+            {
+
+                if (!retransmitted)
+                {
+                    update_rto(
+                        c,
+                        ack_arrival - first_sent_at
+                    );
+                }
+
+                c->send_base = segment.ack;
+                retries = 0;
+            }
+        }
+
+        //peer's FIN may arrive before or together with the ACK for our FIN
+        if (handle_received_segment(c, &segment) < 0)
+        {
+            c->failed = 1;
+            return;
+        }
+    }
+
+    //wait for the peer's FIN
+    deadline = now_s() + ETPT_PEER_FIN_WAIT;
+
+    while (!c->peer_fin_received)
+    {
+        double now = now_s();
+
+        if (now >= deadline)
+        {
+            return;
+        }
+
+        double wait = deadline - now;
+
+        ssize_t received = udp_recv(
+            c->fd,
+            receive_packet,
+            sizeof receive_packet,
+            wait,
+            &from
+        );
+
+        if (received == -2)
+        {
+            c->st.invalid++;
+            continue;
+        }
+
+        if (received < 0)
+        {
+            c->failed = 1;
+            return;
+        }
+
+        if (received == 0)
+        {
+            continue;
+        }
+        etpt_seg segment;
+
+        int result = etpt_decode(
+            receive_packet,
+            (size_t)received,
+            &segment
+        );
+
+        if (result == ETPT_BADSUM)
+        {
+            c->st.checksum_failures++;
+            continue;
+        }
+
+        if (result != ETPT_OK)
+        {
+            c->st.invalid++;
+            continue;
+        }
+
+        if (!same_peer(&from, &c->peer))
+        {
+            continue;
+        }
+
+        //accept and acknowledge the peer's FIN (also handle duplicates)
+        if (handle_received_segment(c, &segment) < 0)
+        {
+            c->failed = 1;
+            return;
+        }
+    }
+
+    //linger after both FINs
+    deadline = now_s() + ETPT_LINGER;
+
+    while (now_s() < deadline)
+    {
+        double wait = deadline - now_s();
+
+        if (wait < 0.0)
+        {
+            wait = 0.0;
+        }
+
+        ssize_t received = udp_recv(
+            c->fd,
+            receive_packet,
+            sizeof receive_packet,
+            wait,
+            &from
+        );
+
+        if (received == -2)
+        {
+            c->st.invalid++;
+            continue;
+        }
+
+        if (received < 0)
+        {
+            c->failed = 1;
+            return;
+        }
+
+        if (received == 0)
+        {
+            continue;
+        }
+
+        etpt_seg segment;
+
+        int result = etpt_decode(
+            receive_packet,
+            (size_t)received,
+            &segment
+        );
+
+        if (result == ETPT_BADSUM)
+        {
+            c->st.checksum_failures++;
+            continue;
+        }
+
+        if (result != ETPT_OK)
+        {
+            c->st.invalid++;
+            continue;
+        }
+
+        if (!same_peer(&from, &c->peer))
+            continue;
+
+        //repeated FINs are acknowledged and peer can finish closing if previous ACK was lost
+        if (handle_received_segment(c, &segment) < 0)
+        {
+            c->failed = 1;
+            return;
+        }
+    }
 }
 
 void tp_stats(const tp_conn *c, tp_stats_t *out)
