@@ -19,13 +19,13 @@ places; units as named. Do not change the key names or the `etpt-facts` label:
 a script reads this block._
 
 ```etpt-facts
-profile_delay_ms: 25          # one-way delay d from your profile, ms
-profile_rate_kbps: 2000       # bottleneck rate R from your profile, kbit/s
-d_trans_ms: 4.16                # transmission delay of one full segment, L/R, ms
-sw_predicted_kbps: 151.26         # predicted stop-and-wait goodput, kbit/s
-w_fill_segments: 13.02           # window that just fills the link, segments
-sw_measured_kbps: 97.8          # median goodput at W = 1, loss 0, from your CSV
-plateau_kbps: 1876.1              # highest median goodput at loss 0, from your CSV
+profile_delay_ms: 25.00         # one-way delay d from your profile, ms
+profile_rate_kbps: 2000.00      # bottleneck rate R from your profile, kbit/s
+d_trans_ms: 4.16               # transmission delay of one full segment, L/R, ms
+sw_predicted_kbps: 151.26      # predicted stop-and-wait goodput, kbit/s
+w_fill_segments: 13.02         # window that just fills the link, segments
+sw_measured_kbps: 97.80        # median goodput at W = 1, loss 0, from your CSV
+plateau_kbps: 1876.10          # highest median goodput at loss 0, from your CSV
 plateau_window: 32            # the W at which it occurred (on a tie, the smaller W)
 ```
 
@@ -37,8 +37,7 @@ verify the first data segment's checksum: show the one's-complement sum of the
 eight 16-bit header words with CHECKSUM taken as zero, and combine it with the
 payload's sum (your own code may compute that part; say so). Finally: UDP
 already has a checksum, so why does ETP-T need its own? (Think about where the
-relay sits.)_ 
-
+relay sits.)_
 
 The SYN, corresponding ACK, and first data segment were identified as frames 1, 2, and 3 in the capture
 
@@ -63,18 +62,16 @@ Header sum:
 ```
 
 Combining the header and payload sums:
+
 ```
 0x0504 + 0xfbd7
-
 ```
 
-Taking the one's complement of 0xfbd7 gives 0x0428 which matches the checksum listed in Frame 3(DATA) in the above table.
-
+Taking the one's complement of 0xfbd7 gives 0x0428 which matches the checksum listed in Frame 3 (DATA) in the above table.
 
 Although UDP provides its own checksum, the relay operates at the application level and can corrupt the ETP-T segment
-before transmitting it in a new UDP datagram. The new UDP checksum can still be valid even though the ETP-T data has been 
+before transmitting it in a new UDP datagram. The new UDP checksum can still be valid even though the ETP-T data has been
 corrupted. The ETPT checksum provides end-to-end corruption detection.
-
 
 ## Q2. The window and the bandwidth-delay product
 
@@ -98,9 +95,9 @@ what fraction of the capacity line, and where does the rest go?_
 
 Under 0% packet loss, measured goodput increased from 97.8 kbit/s at W = 1 to 1841.9 kbit/s at W = 16.
 Although measured values ended up below the values that were predicted, both ended up following an upward trend.
-The calculated window needed to fill the link was 13.02 segments, which aligns with the observed plateau between 
+The calculated window needed to fill the link was 13.02 segments, which aligns with the observed plateau between
 W = 16 and W=64. The goodput peaked at 1876.1 kbit/s at W = 32. The peak goodput reached 93.81% the bottleneck rate
-and 95.27% of the theoretical file data capacity. The reason for this is most likely due to processing delays and 
+and 95.27% of the theoretical file data capacity. The reason for this is most likely due to processing delays and
 retransmissions. At W = 128 goodput dropped to 702.9 kbit/s, likely due to queue overflow and Go-Back-N retransmissions.
 
 ## Q3. Stop-and-wait
@@ -108,11 +105,9 @@ retransmissions. At W = 128 goodput dropped to 702.9 kbit/s, likely due to queue
 _Compare sw_measured_kbps with sw_predicted_kbps. Account for the difference:
 what does the formula leave out that your real system does?_
 
-
 The measured goodput was 97.8 kbit/s while the predicted goodput was 151.26 kbit/s, which is around 35.34% below the prediction.
 The formula accounts for propagation and data transmission delays but doesn't necessarily account for ACK transmissions, processing time,
 and operating system scheduling delays, all of which can reduce the measured goodput.
-
 
 ## Q4. Loss, Go-Back-N and the queue
 
@@ -129,14 +124,11 @@ sender would need to do to avoid it._
 | 3 | 181 | 52 |
 ```
 
-Packet loss had a greater impact on larger windows. At W = 32, goodput decreased from 1876.1 kbit/s with 0% loss 
+Packet loss had a greater impact on larger windows. At W = 32, goodput decreased from 1876.1 kbit/s with 0% loss
 to 1198.6 kbit/s with 1% loss and 216.9 kbit/s with 5% loss. Larger windows suffer more under Go-Back-N because
 a timeout is going to cause outstanding segments to be retransmitted, wasting bandwidth. At W = 128, goodput decreased
 despite having 0% configured loss. The 3 trials ended up recording 52-53 queue drops and 181-183 retransmissions, confirming
 queue overflow. The sender could reduce the problem by implementing congestion control or pacing transmissions.
-
-
-
 
 ## Q5. The timer
 
@@ -145,7 +137,6 @@ trip at small windows and at W = 64, and why it changed. What does Karn's rule
 protect against? What would happen in your profile with a fixed RTO of 20 ms,
 and with a fixed RTO of 2 s?_
 
-
 ```
 | Window | SRTT (ms) | RTO (ms) |
 |---|---|---|
@@ -153,8 +144,7 @@ and with a fixed RTO of 2 s?_
 | 64 | 241.7 | 440.9 |
 ```
 
-At W = 1, the SRTT was 87.7 ms and the RTO was 254.4 ms. At W = 64, they both increased to 241.7 ms and 440.9 ms respectively. 
+At W = 1, the SRTT was 87.7 ms and the RTO was 254.4 ms. At W = 64, they both increased to 241.7 ms and 440.9 ms respectively.
 Larger windows increase queueing delays, which likely explains the increased RTT and RTO. Karn's rule protects against inaccurate
 RTT measurements by excluding the retransmitted segments from RTT sampling. A fixed RTO of 20 ms would cause premature timeouts and unnecessary
 retransmissions, while a fixed RTO of 2 seconds would delay recovery from packet loss and will reduce goodput.
-
