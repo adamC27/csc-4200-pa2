@@ -7,7 +7,6 @@
 CFLAGS   ?= -std=c11 -Wall -Wextra -Wpedantic -O2 -g
 CPPFLAGS += -D_DEFAULT_SOURCE -Iinclude
 LDLIBS   += -lm
-PA2      ?= $(HOME)/csc4200-course/project/pa2
 
 COMMON  = src/etpt.c src/transport_etpt.c
 HEADERS = include/etpt.h include/transport.h
@@ -23,10 +22,10 @@ etpt-recv: src/etpt_recv.c $(COMMON) $(HEADERS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ src/etpt_recv.c $(COMMON) $(LDLIBS)
 
 check: build
-	python3 $(PA2)/etpt_selfcheck.py --no-build || true
+	python3 etpt_selfcheck.py --no-build || true
 
 measure: build
-	python3 $(PA2)/etpt_measure.py
+	python3 etpt_measure.py
 
 clean:
 	rm -f etpt-send etpt-recv

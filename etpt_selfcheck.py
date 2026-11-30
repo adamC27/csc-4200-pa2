@@ -54,7 +54,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 from etpt_relay import Relay, profile, DEFAULT_QUEUE          # noqa: E402
-import etp_selfcheck as pa1                                    # noqa: E402  (pcap reader, repo rules)
+import etp_selfcheck as pa1                                     # noqa: E402  (pcap reader, repo rules)
 
 HDR = struct.Struct("!BBHIIHH")
 SYN, ACK, FIN = 0x01, 0x02, 0x04
