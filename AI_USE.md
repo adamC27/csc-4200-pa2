@@ -25,8 +25,17 @@ whole conversations, but keep them in case you are asked._
 
 | # | Who | What was asked (summary) | What was used from the answer | What was changed or rejected | How it was checked |
 |---|---|---|---|---|---|
-| 1 | | | | | |
-| 2 | | | | | |
+| 1 | Bryler | Explain what's remaining in etpt_endode like I'm dumb | the understanding | n/a | n/a |
+| 2 | Bryler | Where do I start on etpt_encode. Explain as if I was stupid | the understanding | n/a | n/a |
+| 3 | Bryler | can you add a summary file in the repository that clearly outlkines the steps of this assignment | the helpful direction provided | n/a | n/a |
+| 4 | Bryler | what is out? what is it expecting? what are the exact positions and sized | the understanding | n/a | n/a |
+| 5 | Bryler | where od I get this information from | the understanding | n/a | n/a |
+| 6 | Bryler | where do I get the version? | the understanding | n/a | n/a |
+| 7 | Bryler | Explain what's remaining in etpt_endode like I'm dumb | the understanding | n/a | n/a |
+| 8 | Bryler | does it look good now | the understanding | n/a | n/a |
+| 9 | Bryler | how close are we to finishing the assingnment nowq? | the understanding | n/a | n/a |
+| 10 | Bryler | what's next to work on code-wise | the understanding | n/a | n/a |
+| 11 | Bryler | give the repo a good lookdown and see if we are done with the assignmnent yet? | the understanding | n/a | n/a |
 
 ## 4. Where AI-produced material remains
 
