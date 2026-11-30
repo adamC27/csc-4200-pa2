@@ -83,10 +83,36 @@ min(W x stop-and-wait goodput, bottleneck capacity for file data). Where does it
 stop growing, and how does that compare with w_fill_segments? Your plateau is
 what fraction of the capacity line, and where does the rest go?_
 
+```
+| W | Predicted (kbps) | Measured (kbps) |
+|---|---|---|
+| 1 | 151.26 | 97.8 |
+| 2 | 302.52 | 163.0 |
+| 4 | 605.04 | 374.5 |
+| 8 | 1210.08 | 970.3 |
+| 16 | 1969.23 | 1841.9 |
+| 32 | 1969.23 | 1876.1 |
+| 64 | 1969.23 | 1875.7 |
+| 128 | 1969.23 | 702.9 |
+```
+
+Under 0% packet loss, measured goodput increased from 97.8 kbit/s at W = 1 to 1841.9 kbit/s at W = 16.
+Although measured values ended up below the values that were predicted, both ended up following an upward trend.
+The calculated window needed to fill the link was 13.02 segments, which aligns with the observed plateau between 
+W = 16 and W=64. The goodput peaked at 1876.1 kbit/s at W = 32. The peak goodput reached 93.81% the bottleneck rate
+and 95.27% of the theoretical file data capacity. The reason for this is most likely due to processing delays and 
+retransmissions. At W = 128 goodput dropped to 702.9 kbit/s, likely due to queue overflow and Go-Back-N retransmissions.
+
 ## Q3. Stop-and-wait
 
 _Compare sw_measured_kbps with sw_predicted_kbps. Account for the difference:
 what does the formula leave out that your real system does?_
+
+
+The measured goodput was 97.8 kbit/s while the predicted goodput was 151.26 kbit/s, which is around 35.34% below the prediction.
+The formula accounts for propagation and data transmission delays but doesn't necessarily account for ACK transmissions, processing time,
+and operating system scheduling delays, all of which can reduce the measured goodput.
+
 
 ## Q4. Loss, Go-Back-N and the queue
 
@@ -95,9 +121,40 @@ Go-Back-N suffer more at large windows? Look at W = 128: what happened even at
 loss 0? Use the fwd_dropped_queue and retransmissions columns, and say what a
 sender would need to do to avoid it._
 
+```
+| Trial | Retransmissions | Queue drops |
+|---|---|---|
+| 1 | 181 | 52 |
+| 2 | 183 | 53 |
+| 3 | 181 | 52 |
+```
+
+Packet loss had a greater impact on larger windows. At W = 32, goodput decreased from 1876.1 kbit/s with 0% loss 
+to 1198.6 kbit/s with 1% loss and 216.9 kbit/s with 5% loss. Larger windows suffer more under Go-Back-N because
+a timeout is going to cause outstanding segments to be retransmitted, wasting bandwidth. At W = 128, goodput decreased
+despite having 0% configured loss. The 3 trials ended up recording 52-53 queue drops and 181-183 retransmissions, confirming
+queue overflow. The sender could reduce the problem by implementing congestion control or pacing transmissions.
+
+
+
+
 ## Q5. The timer
 
 _Using the srtt_ms and rto_ms columns, explain how your RTO relates to your round
 trip at small windows and at W = 64, and why it changed. What does Karn's rule
 protect against? What would happen in your profile with a fixed RTO of 20 ms,
 and with a fixed RTO of 2 s?_
+
+
+```
+| Window | SRTT (ms) | RTO (ms) |
+|---|---|---|
+| 1 | 87.7 | 254.4 |
+| 64 | 241.7 | 440.9 |
+```
+
+At W = 1, the SRTT was 87.7 ms and the RTO was 254.4 ms. At W = 64, they both increased to 241.7 ms and 440.9 ms respectively. 
+Larger windows increase queueing delays, which likely explains the increased RTT and RTO. Karn's rule protects against inaccurate
+RTT measurements by excluding the retransmitted segments from RTT sampling. A fixed RTO of 20 ms would cause premature timeouts and unnecessary
+retransmissions, while a fixed RTO of 2 seconds would delay recovery from packet loss and will reduce goodput.
+
