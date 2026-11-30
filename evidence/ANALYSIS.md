@@ -19,14 +19,14 @@ places; units as named. Do not change the key names or the `etpt-facts` label:
 a script reads this block._
 
 ```etpt-facts
-profile_delay_ms:          # one-way delay d from your profile, ms
-profile_rate_kbps:         # bottleneck rate R from your profile, kbit/s
-d_trans_ms:                # transmission delay of one full segment, L/R, ms
-sw_predicted_kbps:         # predicted stop-and-wait goodput, kbit/s
-w_fill_segments:           # window that just fills the link, segments
-sw_measured_kbps:          # median goodput at W = 1, loss 0, from your CSV
-plateau_kbps:              # highest median goodput at loss 0, from your CSV
-plateau_window:            # the W at which it occurred (on a tie, the smaller W)
+profile_delay_ms: 25          # one-way delay d from your profile, ms
+profile_rate_kbps: 2000       # bottleneck rate R from your profile, kbit/s
+d_trans_ms: 4.16                # transmission delay of one full segment, L/R, ms
+sw_predicted_kbps: 151.26         # predicted stop-and-wait goodput, kbit/s
+w_fill_segments: 13.02           # window that just fills the link, segments
+sw_measured_kbps: 97.8          # median goodput at W = 1, loss 0, from your CSV
+plateau_kbps: 1876.1              # highest median goodput at loss 0, from your CSV
+plateau_window: 32            # the W at which it occurred (on a tie, the smaller W)
 ```
 
 ## Q1. Your segments on the wire
@@ -37,7 +37,44 @@ verify the first data segment's checksum: show the one's-complement sum of the
 eight 16-bit header words with CHECKSUM taken as zero, and combine it with the
 payload's sum (your own code may compute that part; say so). Finally: UDP
 already has a checksum, so why does ETP-T need its own? (Think about where the
-relay sits.)_
+relay sits.)_ 
+
+
+The SYN, corresponding ACK, and first data segment were identified as frames 1, 2, and 3 in the capture
+
+```
+Field    Frame 1 (SYN)    Frame 2 (ACK)    Frame 3(DATA)
+---------------------------------------------------------
+Version  1                1                1
+Flags    0x01             0x02             0x02
+Reserved 0                0                0
+Sequence 0                1                1
+ACK      0                1                1
+Length   0                0                1024
+Checksum 0xfefe           0xfefb           0x0428
+```
+
+To verify the checksum of frame 3, the checksum field was set to zero and the header was divided into eight 16 bit words.
+
+Header sum:
+
+```
+0x0102 + 0x0000 + 0x0000 + 0x0001 + 0x0000 + 0x0001 + 0x0400 + 0x0000 = 0x0504
+```
+
+Combining the header and payload sums:
+```
+0x0504 + 0xfbd7
+
+```
+
+Taking the one's complement of 0xfbd7 gives 0x0428 which matches the checksum listed in Frame 3(DATA) in the above table.
+
+
+Although UDP provides its own checksum, the relay operates at the application level and can corrupt the ETP-T segment
+before transmitting it in a new UDP datagram. The new UDP checksum can still be valid even though the ETP-T data has been 
+corrupted. The ETPT checksum provides end-to-end corruption detection.
+
 
 ## Q2. The window and the bandwidth-delay product
 
