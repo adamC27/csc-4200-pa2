@@ -36,6 +36,22 @@ whole conversations, but keep them in case you are asked._
 | 9 | Bryler | how close are we to finishing the assingnment nowq? | the understanding | n/a | n/a
 | 10 | Bryler | what's next to work on code-wise | the understanding | n/a | n/a |
 | 11 | Bryler | give the repo a good lookdown and see if we are done with the assignmnent yet? | the understanding | n/a | n/a |
+| 12 | Adam | How can I start PA2 and what is the best use of my time right now | the understanding | n/a | n/a |
+| 13 | Adam | Explain the steps needed for the checksum implementation per RFC 1071 in section 4 of the specification doc | the understanding | n/a | n/a |
+| 14 | Adam | Show me where to start on tp_send_all, tp_recv_exact, and tp_close (including where to go in the specification document if applicable) | the understanding | n/a | n/a |
+| 15 | Adam | *pasted code* What do I have left to do for tp_send_all and what should I work on now and save for later given I only want to work for another hour | the understanding | n/a | n/a |
+| 16 | Adam | *pasted code* What do I have left to do for tp_recv_exact | the understanding | n/a | n/a |
+| 17 | Adam | *pasted code* What do I have left for tp_close | the understanding | n/a | n/a |
+| 18 | Adam | How can I reduce code across functions given how large the transport file is becoming? | made helper functions for segment processing, RTT, and cleanup | n/a | n/a |
+| 19 | Adam | why iss github rejecting my authentication when trying to push my commits? | used curl to troubleshoot token authentication | n/a | ran suggested command |
+
+
+
+
+
+
+
+
 
 ## 4. Where AI-produced material remains
 
