@@ -50,6 +50,8 @@ I implemented at least most of the functionality of etpt_encode, etpt_decode, tp
 
 Adam:
 
+I implemented etpt_checksum in etpt.c and then for transport_etpt.c I implemented tp_send_all, tp_recv_exact, tp_close, as well handle_received_segment and update_rto, two helper functions.
+
 ## Files
 
 | File | What it is |
@@ -76,4 +78,4 @@ from our own programs, run by us. _Every member signs on a line of their own;
 add a line for each member._
 
 **Signed:** Bryler Castleberry  **Date:** 11/30/26
-**Signed:** _full name_  **Date:** _date_
+**Signed:** Adam Campbell  **Date:** 11/30/26
