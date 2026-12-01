@@ -7,9 +7,17 @@ PA2 brief, Section 4.3._
 
 ## Our profile and how we measured
 
-_Paste the output of `python3 ~/csc4200-course/project/pa2/etpt_relay.py
---show-profile OWNER` (the repository owner's username), the commit `make measure` recorded, and anything
-unusual about your runs._
+Repository owner: adamc27.
+
+Command:
+
+python3 ~/csc4200-course/project/pa2/etpt_relay.py --show-profile adamc27
+
+Output:
+
+profile for adamc27: one-way delay 25 ms, bottleneck rate 2000 kbit/s, queue 100 datagrams, seed 1468830459
+
+make measure recorded commit 830f84aa959c71b569134575841f61af6b28cfaf. It completed the full 72 runs for 262144-byte files, and every run delivered the file intact. One interesting thing was that window 128 caused forward queue drops and retransmissions even at configured loss 0%.
 
 ## Facts
 
