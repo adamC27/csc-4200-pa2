@@ -33,10 +33,7 @@ cmp scratch/small.bin scratch/copy.bin                              # verify the
 
 ## What works and what does not
 
-_Be specific and honest. Paste the `Execution: N / 30 points` and `Build and
-repository: N / 10` lines from `make check`. List any test that fails and what
-you believe the cause is. Known limitations go here, not in a footnote. An
-honest "S10 fails because ..." earns more than silence._
+Everything works.
 
 Build and repository: 10 / 10
 Execution: 30 / 30 points
