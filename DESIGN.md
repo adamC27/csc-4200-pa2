@@ -25,22 +25,17 @@ The first RTT sample sets SRTT to the sample and RTTVAR to half of it. Samples c
 
 ## 5. The receiver
 
-_In-order delivery, cumulative ACKs, and what you do with duplicates and
-out-of-order segments (discard or buffer — say which, and why)._
+Essentially the receiver accepts segments only when there sequence number matches the next expected sequence number. After accepting a segment, the receiver increments the its expected sequence number and then sends a cumulative ACK.
+Duplicate and out-of-order segments get discarded then an ACK containing the current expected sequence number is returned. Out-of-order segments aren't buffered since Go-Back-N retransmits outstanding segments after a timeout. This simplifies receiver-side implementation and ensures in-order delivery.
 
 ## 6. Opening and closing
 
-_SYN and its ACK; FIN in each direction; the linger. What goes wrong if a SYN,
-a FIN or the last ACK is lost, and how your code copes. Name one weakness of
-starting every connection at segment 0, and who could exploit it._
+The sender transmits SYN 0 and waits for ACK 1. If either is lost the SYN is retransmitted after a timeout. Each endpoint sends a FIN during termination and retransmits it if unacknowledged. A two-second linger allows duplicate FINs to be acknowledged if the final ACK is lost. One weakness is that starting every connection sequence number 0 makes them predictable, allowing an attacker capable of spoofing the peer to inject forged segments or ACKs.
 
 ## 7. Toward the project
 
-_In the project your PA1 ETP/1 client and server run over this transport. What
-already works in both directions, and what you would still have to change? Name
-one thing your PA1 code assumed about TCP that ETP-T does differently._
+ETP-T supports reliable data transfer in both directions, which would include buffering incoming data while waiting for ACKs. Integration still requires testing PA1 requests and responses over ETP-T which includes error handling and connection termination. One thing PA1 assumes is that the TCP will reliably handle retransmissions automatically. This isn't the case with ETP-T as retransmissions, acknowledgements, and timeouts are managed by our transport implementation.
 
 ## 8. Testing
 
-_What did you test beyond `make check`? How? Name one bug your testing found,
-how you found it, and the fix._
+A 16 KB file with random data was manually transferred and I used cmp to verify that the file received matched the original. I also inspected the packet capture using Wireshark tools and verified the checksum of the first data segment. 
